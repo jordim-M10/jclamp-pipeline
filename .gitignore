@@ -1,0 +1,16 @@
+# Virtual environment
+jclamp-env/
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Data & outputs
+*.abf
+*.csv
+figures/
+results/
+
+# OS files
+.DS_Store
