@@ -1,16 +1,14 @@
 # Virtual environment
 jclamp-env/
 
-# Python
+# Data files (keep out of version control)
+data/*.abf
+data/*.npz
+data/*.png
+data/*.svg
+data/*.html
+
+# Python cruft
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
-
-# Data & outputs
-*.abf
-*.csv
-figures/
-results/
-
-# OS files
-.DS_Store
