@@ -28,8 +28,8 @@ def volts_to_um(v):
 # Operator CSVs
 # ---------------------------------------------------------------------------
 def load_protocol_tables(repo_root: str):
-    prot = pd.read_csv(os.path.join(repo_root, "jClamp_protocols.csv"), dtype={"protocol_id": str})
-    parts = pd.read_csv(os.path.join(repo_root, "protocol_partitions.csv"), dtype={"protocol_id": str})
+    prot = pd.read_csv(os.path.join(repo_root, "docs", "jClamp_protocols.csv"), dtype={"protocol_id": str})
+    parts = pd.read_csv(os.path.join(repo_root, "docs", "protocol_partitions.csv"), dtype={"protocol_id": str})
     return prot.set_index("protocol_id"), parts
 
 
