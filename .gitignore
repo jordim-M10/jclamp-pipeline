@@ -12,3 +12,11 @@ data/*.html
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
+
+# Raw recordings and pipeline outputs (data never goes in git)
+patch_data/
+data/
+
+# Executed notebooks embed every figure (~30 MB); regenerate with scripts/make_notebook.py
+notebooks/*.ipynb
+notebooks/*.html

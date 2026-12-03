@@ -30,12 +30,11 @@ Two file types must be auto-detected and routed (see PROTOCOL DECODING):
   measured under the microscope. Operator will provide a file listing
   command-voltage ↔ displacement for each stack.
 - CURRENT STACK: "3D-printed large stack"
-    - Calibration: y = 0.799·x − 0.0219
+    - Calibration: y = 0.799·x
         where y = command voltage in **V**, x = displacement in **µm**.
-    - To convert command voltage → displacement: x = (y + 0.0219) / 0.799
+    - To convert command voltage → displacement: x = y / 0.799
 - Protocol convention:
-    - Protocols START at 1 µm, but the FIRST step uses 799 mV exactly
-      (i.e., the −0.0219 offset is NOT subtracted for the first step).
+    - Protocols START at 1 µm, the  step uses 799 mV exactly
     - Increments are typically 0.5 µm per episode ≈ 399.5 mV per episode.
     - Protocols typically END at 9 µm, but THERE ARE EXCEPTIONS — always
       determine the actual range from the file/protocol list, do not assume 9 µm.
@@ -79,8 +78,9 @@ Two file types must be auto-detected and routed (see PROTOCOL DECODING):
 - (Acquisition details for IV measurement to be provided later by operator.)
 
 ## PROTOCOL DECODING (how to route files)
-- Operator provides a LIST of protocol IDs with associated time frames, stating
+- Use jClamp_protocols.csv to find protocol IDs with associated time frames, stating
   whether each is voltage-step or stiff-probe and the episode structure.
+- Use protocol_partitions.csv to get information on voltage steps and piezo commands at each partition in a trace.
 - **DO NOT 100% TRUST THIS LIST** — operator makes typos.
 - CROSS-VERIFY against actual file contents:
     - Channel contents, episode count, command-waveform shape, value ranges.
@@ -90,6 +90,13 @@ Two file types must be auto-detected and routed (see PROTOCOL DECODING):
       claimed range (e.g., 1→9 µm in 0.5 µm steps); flag exceptions.
     - If list and data DISAGREE, FLAG IT clearly; do not silently proceed.
 - Use the list as a PRIOR; the data is GROUND TRUTH.
+- jClamp has issues with small episode increments so timing of fast stimulations like 8 um/ms may be off my a few ms. Note if present in the data before continuing.
+
+## FILE STRUCTURE
+- Operator provides experiment folder with initials (JM) and date (YYMMDD) in patch_data directory
+- In each folder live the abf files with structure cellnumber\_recordingnumber\_protocolid.abf. Example: "2\_01\_A01.abf" means cell 2, recording 1, protocol A01. 
+- For each experiment folder uploaded, create a notebook that runs all the plots created for those cells, and a summary IX plot averaging all cells for that day. 
+- Additionally, output a summary csv that is a table of all the metrics for each cell previously stated (i.e. Max current, Xthresh, Tau decay, etc.)
 
 ## Experimental context
 - Cell lines: WT and PIEZO1-KO (P1KO) N2a cells.
@@ -106,6 +113,7 @@ Two file types must be auto-detected and routed (see PROTOCOL DECODING):
     - Ch 1 = Voltage (10×Vm monitor)   [see KNOWN ISSUES #1]
     - Ch 2 = Piezo command / stimulus monitor (2H)  [not always saved]
 - 10×Vm monitor outputs 10× true Vm; divide by 10 for true Vm.
+- Sampled at 50 kHz on Axoptach 200A but abf may read 25 kHz.
 
 ## File format
 - Files are .abf (Axon Binary Format). Sampling rate: 25 kHz. Data is EPISODIC.
