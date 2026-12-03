@@ -1,0 +1,34 @@
+protocol_id,description,n_episodes,approx_episode_duration_ms,inter_episode_duration_ms,n_partitions,averaging,n_raw_traces,channels_saved
+A01,100 ms voltage steps from -120 mV to 110 mV with 10 mV increments,24,143.3,,3,yes,4,2
+A02,25 ms prepulse of -20 mV before standard voltage steps,24,163.8,,4,yes,4,2
+A03,25 ms prepulse of -120 mV before standard voltage steps,24,163.8,,4,yes,4,2
+B01,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 0.5 um/ms ramp with cell held at -70 mV,17,445.4,10000,6,no,,3
+B02,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 1 um/ms ramp with cell held at -70 mV,17,430,10000,6,no,,3
+B03,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 2 um/ms ramp with cell held at -70 mV,17,430,10000,6,no,,3
+B04,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 4 um/ms ramp with cell held at -70 mV,17,430,10000,6,no,,3
+B05,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -70 mV,17,430,10000,6,no,,3
+B06,500 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -70 mV,17,675.8,10000,6,no,,3
+B07,500 ms stiff probe stimulation from 1.5 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -70 mV,16,675.8,10000,6,no,,3
+B08,500 ms stiff probe stimulation from 2 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -70 mV,15,675.8,10000,6,no,,3
+B09,500 ms stiff probe stimulation from 2.5 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -70 mV,14,675.8,10000,6,no,,3
+B10,500 ms stiff probe stimulation from 3 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -70 mV,13,675.8,10000,6,no,,3
+B11,500 ms stiff probe stimulation from 3.5 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -70 mV,12,675.8,10000,6,no,,3
+B12,500 ms stiff probe stimulation from 4 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -70 mV,11,675.8,10000,6,no,,3
+B13,500 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at - 10 mV,17,675.8,10000,6,no,,3
+B14,500 ms stiff probe stimulation from 1.5 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -10 mV,16,675.8,10000,6,no,,3
+B15,500 ms stiff probe stimulation from 2 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -10 mV,15,675.8,10000,6,no,,3
+B16,500 ms stiff probe stimulation from 2.5 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -10 mV,14,675.8,10000,6,no,,3
+B17,500 ms stiff probe stimulation from 3 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -10 mV,13,675.8,10000,6,no,,3
+B18,500 ms stiff probe stimulation from 3.5 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -10 mV,12,675.8,10000,6,no,,3
+B19,500 ms stiff probe stimulation from 4 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -10 mV,11,675.8,10000,6,no,,3
+B20,500 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at 40 mV,17,675.8,10000,6,no,,3
+B21,500 ms stiff probe stimulation from 1.5 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at 40 mV,16,675.8,10000,6,no,,3
+B22,500 ms stiff probe stimulation from 2 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at 40 mV,15,675.8,10000,6,no,,3
+B23,500 ms stiff probe stimulation from 2.5 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at 40 mV,14,675.8,10000,6,no,,3
+B24,500 ms stiff probe stimulation from 3 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at 40 mV,13,675.8,10000,6,no,,3
+B25,500 ms stiff probe stimulation from 3.5 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at 40 mV,12,675.8,10000,6,no,,3
+B26,500 ms stiff probe stimulation from 4 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at 40 mV,11,675.8,10000,6,no,,3
+B27,500 ms stiff probe stimulation of 4 um at 8 um/ms ramp with voltage steps from -120 to 110 with 10 mV increments,24,737.3,10000,7,no,,3
+B28,500 ms stiff probe stimulation of 5 um at 8 um/ms ramp with voltage steps from -120 to 110 with 10 mV increments,24,737.3,10000,7,no,,3
+B29,500 ms stiff probe stimulation of 6 um at 8 um/ms ramp with voltage steps from -120 to 110 with 10 mV increments,24,737.3,10000,7,no,,3
+B30,500 ms stiff probe stimulation of 7 um at 8 um/ms ramp with voltage steps from -120 to 110 with 10 mV increments,24,737.3,10000,7,no,,3
