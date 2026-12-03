@@ -2,11 +2,11 @@ protocol_id,description,n_episodes,approx_episode_duration_ms,inter_episode_dura
 A01,100 ms voltage steps from -120 mV to 110 mV with 10 mV increments,24,143.3,,3,yes,4,2
 A02,25 ms prepulse of -20 mV before standard voltage steps,24,163.8,,4,yes,4,2
 A03,25 ms prepulse of -120 mV before standard voltage steps,24,163.8,,4,yes,4,2
-B01,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 0.5 ms/ms ramp with cell held at -70 mV,17,445.4,10000,6,no,,3
-B02,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 1 ms/ms ramp with cell held at -70 mV,17,430,10000,6,no,,3
-B03,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 2 ms/ms ramp with cell held at -70 mV,17,430,10000,6,no,,3
-B04,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 4 ms/ms ramp with cell held at -70 mV,17,430,10000,6,no,,3
-B05,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 8 ms/ms ramp with cell held at -70 mV,17,430,10000,6,no,,3
+B01,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 0.5 um/ms ramp with cell held at -70 mV,17,445.4,10000,6,no,,3
+B02,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 1 um/ms ramp with cell held at -70 mV,17,430,10000,6,no,,3
+B03,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 2 um/ms ramp with cell held at -70 mV,17,430,10000,6,no,,3
+B04,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 4 um/ms ramp with cell held at -70 mV,17,430,10000,6,no,,3
+B05,250 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -70 mV,17,430,10000,6,no,,3
 B06,500 ms stiff probe stimulation from 1 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -70 mV,17,675.8,10000,6,no,,3
 B07,500 ms stiff probe stimulation from 1.5 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -70 mV,16,675.8,10000,6,no,,3
 B08,500 ms stiff probe stimulation from 2 to 9 um with 0.5 um steps and 8 um/ms ramp with cell held at -70 mV,15,675.8,10000,6,no,,3

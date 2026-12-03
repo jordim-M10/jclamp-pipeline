@@ -12,7 +12,7 @@ PIEZO1 electrophysiology data analysis. Read this before any analysis task.
 ## PLOTTING REQUIREMENTS (apply to ALL figures)
 - Matplotlib `Agg` backend (headless; no X server). Save figures to file; view
   in AgentView viewer pane.
-- PREFER BVECTORIZED, INTERACTIVE formats so traces can be ZOOMED:
+- PREFER VECTORIZED, INTERACTIVE formats so traces can be ZOOMED:
     - Default: SVG (vectorized, scalable, zoomable).
     - For pan/zoom/hover on long traces: interactive HTML (Plotly preferred;
       mpld3/Bokeh acceptable). AgentView renders interactive HTML in viewer pane.
@@ -34,7 +34,7 @@ Two file types must be auto-detected and routed (see PROTOCOL DECODING):
         where y = command voltage in **V**, x = displacement in **µm**.
     - To convert command voltage → displacement: x = y / 0.799
 - Protocol convention:
-    - Protocols START at 1 µm, the  step uses 799 mV exactly
+    - Protocols START at 1 µm; the first step uses 799 mV exactly
     - Increments are typically 0.5 µm per episode ≈ 399.5 mV per episode.
     - Protocols typically END at 9 µm, but THERE ARE EXCEPTIONS — always
       determine the actual range from the file/protocol list, do not assume 9 µm.
@@ -90,7 +90,7 @@ Two file types must be auto-detected and routed (see PROTOCOL DECODING):
       claimed range (e.g., 1→9 µm in 0.5 µm steps); flag exceptions.
     - If list and data DISAGREE, FLAG IT clearly; do not silently proceed.
 - Use the list as a PRIOR; the data is GROUND TRUTH.
-- jClamp has issues with small episode increments so timing of fast stimulations like 8 um/ms may be off my a few ms. Note if present in the data before continuing.
+- jClamp has issues with small episode increments so timing of fast stimulations like 8 um/ms may be off by a few ms. Note if present in the data before continuing.
 
 ## FILE STRUCTURE
 - Operator provides experiment folder with initials (JM) and date (YYMMDD) in patch_data directory
@@ -113,11 +113,16 @@ Two file types must be auto-detected and routed (see PROTOCOL DECODING):
     - Ch 1 = Voltage (10×Vm monitor)   [see KNOWN ISSUES #1]
     - Ch 2 = Piezo command / stimulus monitor (2H)  [not always saved]
 - 10×Vm monitor outputs 10× true Vm; divide by 10 for true Vm.
-- Sampled at 50 kHz on Axoptach 200A but abf may read 25 kHz.
+- Sampling rate: see File format / KNOWN ISSUE #5 (neo misreports it).
 
 ## File format
-- Files are .abf (Axon Binary Format). Sampling rate: 25 kHz. Data is EPISODIC.
+- Files are .abf v1.2 (Axon Binary Format), float data. Data is EPISODIC.
 - Read with `neo.rawio.AxonRawIO` (low-level), NOT `read_block()` — see ISSUE #2.
+- pyabf CANNOT read these files ("Support for float data is not implemented").
+- Sampling rate = 1e6 / `fADCSampleInterval` (header, µs): 50 kHz for 2-channel
+  (IV) files, 33.3 kHz for 3-channel (stiff-probe) files. Do NOT use neo's
+  reported rate — see ISSUE #5.
+- Episode count = header `lActualEpisodes`.
 
 ## KNOWN ISSUES (recurring — handle automatically)
 
@@ -143,6 +148,34 @@ Two file types must be auto-detected and routed (see PROTOCOL DECODING):
 
 ### #4 — "units 'unit' cannot be converted" warning
 - Placeholder units ('unit' or '') → harmless; assign correct units in code.
+
+### #5 — neo reports the wrong sampling rate
+- jClamp stores `fADCSampleInterval` as the PER-CHANNEL interval (20 µs for
+  2-ch files, 30 µs for 3-ch files). neo treats it as the aggregate interval
+  and divides by the channel count again → reports 25 kHz / 11.1 kHz.
+- FIX: fs = 1e6 / fADCSampleInterval → 50 kHz / 33.3 kHz.
+- VALIDATED on JM261117: episode durations then match jClamp_protocols.csv
+  exactly (A01: 7168 samples = 143.36 ms; B11: 22528 samples = 675.8 ms).
+
+### #6 — Pre-fix command voltage not applied (traces before [11/19/26])
+- Same init-file gain/units fault as #1: protocol holding / test-pulse commands
+  did not take effect. Cells sat at the −80 mV between-protocol hold (measured
+  ≈ −79.5 mV) regardless of protocol (−70, −10, +40 mV), and the −10 mV test
+  pulse (partitions 4–6) is absent. NOT intended by operator.
+- HANDLING: keep flagging the holding / test-pulse mismatch, but analyze the
+  currents as recorded at −80 mV. Pre-fix "B13" files are NOT −10 mV data.
+- Recheck on post-fix data that holding matches the protocol.
+
+### #7 — Piezo-ramp stimulus artifact in the current trace
+- During the probe ramp the current shows a flat capacitive offset whose
+  duration equals the ramp (≈ −100 pA at 1 µm/ms, ≈ −330 pA at 8 µm/ms on
+  JM261117), then ringing to ~1 ms after ramp end, then a slow ~−10 pA offset
+  that relaxes over ~20 ms — present even in episodes with NO channel current.
+- HANDLING: blank [ramp onset − 0.1 ms, ramp end + 1.2 ms] (onset/end from the
+  2H monitor) and never search for peaks inside it. Currents that peak during a
+  slow ramp (≫ 1 ms) are hidden by the blank → flag those recordings.
+- A probe-RETRACTION artifact (sharp, up to ~−1.5 nA) appears at probe-off;
+  it is not channel current and lies outside the analysis window.
 
 ## ANALYSIS CONVENTIONS
 
