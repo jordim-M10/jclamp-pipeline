@@ -32,17 +32,20 @@ PIEZO1 + TMEM16F-M522K (constitutive scramblase) co-transfected cells, using
       endpoint. (Considered I75 for SNR; RETAINING I50 for now — provisional, revisit.)
 - I50 DEPTH: the stiff-probe µm (and episode index) of the I50 trace from the
   −70 mV block (B06–B12). This depth is LOCKED and reused for Analysis 5.
-- CORRECTED TOTAL CELL FLUORESCENCE — CTCF (arbitrary units): provided in
-  cell_stats.csv; calculated from a 2D image in FIJI by the operator's ROI of the
-  cell body.
-- MEAN BACKGROUND-CORRECTED INTENSITY (arbitrary units), per fluorophore:
-      mean_bg_corrected_intensity = mean_cell_intensity − mean_background_intensity
-  Computed from cell_stats.csv (which provides mean cell intensity and mean
-  background intensity for each cell and fluorophore).
+- CORRECTED TOTAL CELL FLUORESCENCE — CTCF (arbitrary units / ms): operator computes
+  from a 2D FIJI ROI of the cell body, background-subtracted, then EXPOSURE-CORRECTED
+  (divided by exposure time). Provided in cell_stats.csv.
+- MEAN BACKGROUND-CORRECTED INTENSITY (arbitrary units / ms), per fluorophore,
+  EXPOSURE-CORRECTED (matches the CTCF convention):
+      mean_bg_corrected_intensity = (mean_cell − mean_bg) / exposure_time
+  - Background is subtracted BEFORE dividing by exposure time.
+  - Use each fluorophore's OWN exposure time (EGFP vs mScarlet differ).
+  - Comparable ACROSS CELLS for the SAME fluorophore only — NOT across fluorophores
+    (different filters / quantum yields).
 - cell_stats.csv expected columns (CONFIRM exact names): cell_id, Cm_pF, Rs_MOhm,
-  Ileak_nA, CTCF_EGFP, mean_cell_EGFP, mean_bg_EGFP, CTCF_mScarlet,
-  mean_cell_mScarlet, mean_bg_mScarlet.
-
+  Ileak_nA, CTCF_EGFP, mean_cell_EGFP, mean_bg_EGFP, exp_time_EGFP_ms,
+  CTCF_mScarlet, mean_cell_mScarlet, mean_bg_mScarlet, exp_time_mScarlet_ms.
+  (CTCF values are already background-subtracted and exposure-corrected.)
 ## Fluorescence-metric caveats (IMPORTANT — flag in outputs)
 - EGFP is IRES2-driven: an INDIRECT, non-linear proxy for PIEZO1 (not fused to
   PIEZO1). IRES coupling + trafficking variability impose an interpretive ceiling;
