@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 
 import numpy as np
 import pandas as pd
@@ -29,8 +30,9 @@ ELIGIBLE_MIN_VALID = 4
 
 
 def _folder_date(folder):
-    tag = os.path.basename(os.path.normpath(folder))      # e.g. JM261117
-    return dt.datetime.strptime(tag[-6:], "%y%m%d").date(), tag
+    tag = os.path.basename(os.path.normpath(folder))      # e.g. JM261117 or JM261214_2_P1
+    m = re.match(r"^[A-Za-z]+(\d{6})", tag)
+    return dt.datetime.strptime(m.group(1), "%y%m%d").date(), tag
 
 
 # ============================================================================
@@ -61,7 +63,13 @@ def cross_check(R, kind_data, exp, jcl_row, res=None):
         add("protocol_id", "in jClamp_protocols.csv", R.protocol, False, "protocol not in CSV")
         return rows
     add("file_type", exp["kind"], kind_data, exp["kind"] == kind_data)
-    add("n_episodes", exp["n_episodes"], R.n_episodes, exp["n_episodes"] == R.n_episodes)
+    n_exp = exp["n_episodes"]
+    pf = str((jcl_row or {}).get("parameter_file") or "")
+    mv = re.search(r"_(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)um", pf)
+    if mv and exp["kind"] == "stiff_probe":
+        n_exp = int(round((float(mv.group(2)) - float(mv.group(1))) / 0.5)) + 1
+    add("n_episodes", n_exp, R.n_episodes, n_exp == R.n_episodes,
+        "expected count from jcl variant parameter file" if n_exp != exp["n_episodes"] else "")
     dur = R.t[-1] * 1e3 + 1e3 / R.fs
     add("episode_ms", exp["episode_ms"], round(dur, 2), abs(dur - exp["episode_ms"]) < 2)
     nch = 3 if R.piezo_V is not None else 2
@@ -69,6 +77,17 @@ def cross_check(R, kind_data, exp, jcl_row, res=None):
         add("channels_saved", exp["channels"], nch, exp["channels"] == nch)
     if kind_data == "stiff_probe" and res is not None:
         m = res.metrics
+        # The operator sometimes runs a VARIANT parameter file (e.g. "B05_..._1-7um_..." instead of
+        # the CSV's 1-9 um). The jcl log names the file actually used, so take the expected depth range
+        # from it when present and record the CSV disagreement as a note rather than a data problem.
+        pf = str((jcl_row or {}).get("parameter_file") or "")
+        mv = re.search(r"_(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)um", pf)
+        if mv and "x_first_um" in exp:
+            jf, jl = float(mv.group(1)), float(mv.group(2))
+            if abs(jl - exp["x_last_um"]) > 0.15 or abs(jf - exp["x_first_um"]) > 0.15:
+                add("X_range_variant", f"CSV {exp['x_first_um']:.1f}-{exp['x_last_um']:.1f} um",
+                    f"jcl {jf:g}-{jl:g} um", True, "operator ran a variant parameter file (per jcl log)")
+            exp = dict(exp, x_first_um=jf, x_last_um=jl)
         if "x_first_um" in exp:
             add("X_first_um", round(exp["x_first_um"], 2), round(m["X_first_um"], 2), abs(exp["x_first_um"] - m["X_first_um"]) < 0.15)
             add("X_last_um", round(exp["x_last_um"], 2), round(m["X_last_um"], 2), abs(exp["x_last_um"] - m["X_last_um"]) < 0.15)
@@ -105,7 +124,7 @@ def cross_check(R, kind_data, exp, jcl_row, res=None):
 
 
 # ============================================================================
-def run(folder, repo_root=".", outroot=None, make_figs=True, verbose=True):
+def run(folder, repo_root=".", outroot=None, make_figs=True, verbose=True, day_ix=True):
     day_date, day = _folder_date(folder)
     outroot = outroot or os.path.join(repo_root, "data", day)
     figdir, npzdir = os.path.join(outroot, "figures"), os.path.join(outroot, "npz")
@@ -113,7 +132,7 @@ def run(folder, repo_root=".", outroot=None, make_figs=True, verbose=True):
     prot, parts = protocols.load_protocol_tables(repo_root)
     jcl = protocols.parse_jcl(folder, day_date)
 
-    ignored = sorted(f for f in os.listdir(folder) if f.lower().endswith(".abf") and not io.parse_name(f))
+    ignored = sorted(f for f in os.listdir(folder) if f.lower().endswith((".abf", ".anf")) and not io.parse_name(f))
     paths = io.list_recordings(folder)
     summary, episodes, ivpts, checks, results = [], [], [], [], {}
 
@@ -131,7 +150,15 @@ def run(folder, repo_root=".", outroot=None, make_figs=True, verbose=True):
                    kind_csv=exp.get("kind"), kind_data=kind, jcl_orig_file=(jrow or {}).get("orig_file"),
                    jcl_parameter_file=(jrow or {}).get("parameter_file"),
                    file_time=R.start_time.strftime("%H:%M:%S"), min_since_cell_first_file=round(t_into, 1),
-                   fs_Hz=R.fs, n_episodes=R.n_episodes, vm_x100_correction=R.vm_corrected)
+                   fs_Hz=R.fs, n_episodes=R.n_episodes, vm_x100_correction=R.vm_corrected,
+                   n_channels=3 if R.piezo_V is not None else 2)
+        pre_flags = []
+        if p.lower().endswith(".anf"):
+            pre_flags.append("File extension is '.anf' (typo for .abf); content is a valid ABF and was analysed")
+        if R.protocol.startswith("B") and R.piezo_V is None:
+            pre_flags.append("B (stiff-probe) file saved with only 2 channels: NO 2H piezo monitor, so stimulus timing "
+                             "and the ramp-artifact blank (Issue #7) cannot be determined -> NOT analysed; "
+                             f"sampled at {R.fs/1e3:.0f} kHz so the episode is truncated to {R.t[-1]*1e3:.0f} ms")
         np.savez_compressed(os.path.join(npzdir, f"{R.name}.npz"), t_s=R.t, fs_Hz=R.fs, current_pA=R.current_pA,
                             vm_mV=R.vm_mV, piezo_um=protocols.volts_to_um(R.piezo_V) if R.piezo_V is not None else np.array([]),
                             note="Vm LJP-uncorrected; current alpha*beta=1 assumed; piezo via x=V/0.799")
@@ -141,7 +168,7 @@ def run(folder, repo_root=".", outroot=None, make_figs=True, verbose=True):
         if kind == "stiff_probe":
             res = stiff_probe.analyze(R)
             row.update(res.metrics)
-            row["flags"] = " | ".join(res.flags)
+            row["flags"] = " | ".join(pre_flags + res.flags)
             e = res.episodes.copy(); e.insert(0, "recording", R.name); episodes.append(e)
             if make_figs:
                 svg, html, fig = plots.stiff_figures(R, res, figdir, meta)
@@ -149,13 +176,15 @@ def run(folder, repo_root=".", outroot=None, make_figs=True, verbose=True):
         elif kind == "voltage_step":
             res = voltage_step.analyze(R)
             row.update({(f"IV_{k}" if k != "holding_mV_measured" else k): v for k, v in res.metrics.items()})
-            row["flags"] = " | ".join(res.flags)
+            row["flags"] = " | ".join(pre_flags + res.flags)
             tb = res.table.copy(); tb.insert(0, "recording", R.name); ivpts.append(tb)
             tl = (f"t = {t_into:.1f} min into recording\n(file saved {row['file_time']}; "
                   f"cell's first file {first_t.strftime('%H:%M:%S')})")
             if make_figs:
                 svg, html, fig = plots.iv_figures(R, res, figdir, tl)
                 plots.plt.close(fig); row.update(svg=os.path.relpath(svg, outroot), html=os.path.relpath(html, outroot))
+        if kind not in ("stiff_probe", "voltage_step"):
+            row["flags"] = " | ".join(pre_flags) or "file type could not be determined from data"
         ch = cross_check(R, kind, exp, jrow, res if kind == "stiff_probe" else None)
         checks += ch
         mism = [c for c in ch if c["status"] == "MISMATCH"]
@@ -200,7 +229,7 @@ def run(folder, repo_root=".", outroot=None, make_figs=True, verbose=True):
                    f"episodes. Used: {', '.join(f'cell {k}: {v}' for k, v in sorted(chosen.items()))}. "
                    f"Cells with no eligible recording: {excluded_cells or 'none'}. X binned to 0.5 um; SEM blank when n=1.")
     day_fig = None
-    if make_figs and curves:
+    if make_figs and curves and day_ix:
         svg, html, day_fig = plots.day_ix_figures(curves, mean_df, figdir, day, policy_note)
     mean_df.to_csv(os.path.join(outroot, f"{day}_summary_IX_mean.csv"), index=False)
 

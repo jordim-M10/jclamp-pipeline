@@ -31,7 +31,7 @@ import numpy as np
 VM_FIX_DATE = dt.date(2026, 11, 19)
 
 # Filenames we analyse: cell_recording_protocol.abf, e.g. "2_01_A01.abf"
-FNAME_RE = re.compile(r"^(?P<cell>\d+)_(?P<rec>\d{2})_(?P<protocol>[A-Z]\d{2})\.abf$")
+FNAME_RE = re.compile(r"^(?P<cell>\d+)_(?P<rec>\d{2})_(?P<protocol>[A-Z]\d{2})\.a[bn]f$")
 
 
 @dataclass

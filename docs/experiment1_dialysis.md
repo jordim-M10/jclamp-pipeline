@@ -9,17 +9,14 @@ Compare two internal solutions.
 - Cells: N2a P1KO, NO transfection. Whole-cell voltage clamp.
 - Two internal solutions compared:
     (1) CsMeSO3 + 5 mM EGTA
-    (2) CsCl   + 5 mM BAPTA
+    (2) CsCl   + 5 mM EGTA
 - All recordings are A01: voltage steps −120 → 110 mV, 10 mV increments,
   24 episodes, ~100 ms per step.
-- A01 is repeated throughout the experiment (interleaved after each B-type
-  recording in the full sequence; see docs/recording_sequence.md). For Exp 1,
-  ALL A01 recordings for a cell are used.
 
 ## Condition encoding (folder naming)
 - Folders: JM26XXXX_<experiment#>_<condition>
     - condition = internal solution for Exp 1.
-    - Exact strings: "CsMeSO3" (= CsMeSO3 + 5 mM EGTA) and "CsCl" (= CsCl + 5 mM BAPTA).
+    - Exact strings: "CsMeSO3" (= CsMeSO3 + 5 mM EGTA) and "CsCl" (= CsCl + 5 mM EGTA).
     - Example: JM261201_1_CsMeSO3 , JM261201_1_CsCl
 - Cell numbering in .abf filenames RESTARTS for each condition/folder.
 - The agent determines a cell's internal solution from its FOLDER name
@@ -45,6 +42,7 @@ Compare two internal solutions.
 - ONE figure per cell.
 - Overlay the IV curve from every A01 recording as a separate line, COLORED by
   elapsed time (colormap; include a colorbar/legend labeling elapsed time per line).
+  IV plots that are further into the recording should be a darker shade of the same color.
 - Mark (dot) the Erev crossing on each line.
 - Axes: x = membrane voltage (mV, command/uncorrected), y = current (nA).
 - Save as SVG / interactive HTML (see AGENTS.md plotting requirements).

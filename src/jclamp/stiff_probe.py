@@ -43,7 +43,12 @@ from scipy import optimize, signal
 from .protocols import volts_to_um
 
 # ---- tunable parameters (documented defaults) --------------------------------
-BASELINE_MS = 5.0          # baseline window from episode start (AGENTS.md)
+BASELINE_MS = 5.0          # baseline window END from episode start (AGENTS.md)
+BASELINE_START_MS = 1.0    # baseline window START. JM261214: the first ~0.5 ms of every file's episode 1
+                           # holds a ~240 pA acquisition-start transient (SD ~250 pA) that inflated the
+                           # 3-SD threshold of episode 1. Skipping 1 ms is harmless for all episodes.
+RAMP_CV_MIN_X_UM = 3.0     # ramp-speed constancy is judged only on episodes >= this depth: the 1 kHz
+                           # Cygnus filter (rise ~0.35 ms) makes small steps LOOK slower (1 um -> ~2 um/ms)
 SD_K = 3.0                 # threshold = mean +/- 3 SD
 SUSTAIN_MS = 1.0           # crossing must persist this long
 LP_HZ = 2000.0             # detection/peak low-pass (zero-phase Butterworth, 4th order)
@@ -263,13 +268,17 @@ def analyze(R, holding_mV: float | None = None) -> StiffResult:
     I = R.current_pA
 
     # ---------- QC: which episodes are usable --------------------------------
-    b_idx_default = t < BASELINE_MS / 1e3
+    b_idx_default = (t >= BASELINE_START_MS / 1e3) & (t < BASELINE_MS / 1e3)
     ibase = I[:, b_idx_default].mean(axis=1)
     vbase = R.vm_mV[:, b_idx_default].mean(axis=1)
     sat = (np.abs(I) >= RAIL_PA).mean(axis=1)
     med_i, med_v = np.median(ibase[sat < 0.5]) if (sat < 0.5).any() else 0, np.median(vbase)
     # A quiet-episode reference for the jump test: median of the first 3 episodes
+    # Seal-loss test (revised JM261214): compare each episode's baseline current with the LAST VALID
+    # episode, not with the first 3. Leaky cells drift slowly (e.g. -585 -> -814 pA over 13 episodes)
+    # without losing the seal; a true seal loss is an abrupt jump (e.g. -174 -> -2290 pA).
     ref_i, ref_v = np.median(ibase[:3]), np.median(vbase[:3])
+    last_valid_i = ref_i
     valid, why = [], []
     for e in range(n):
         reasons = []
@@ -279,11 +288,13 @@ def analyze(R, holding_mV: float | None = None) -> StiffResult:
             post = (t > stim.t_ramp_end_ms[e] / 1e3 + BLANK_POST_MS / 1e3) & win
             if (np.abs(I[e, post]) >= RAIL_PA).any() or (np.abs(I[e, b_idx_default]) >= RAIL_PA).any():
                 reasons.append("current at ADC rail")
-        if abs(ibase[e] - ref_i) > IBASE_DEV_PA:
-            reasons.append(f"baseline current jump ({ibase[e]:.0f} pA)")
+        if abs(ibase[e] - last_valid_i) > IBASE_DEV_PA:
+            reasons.append(f"baseline current jump ({last_valid_i:.0f} -> {ibase[e]:.0f} pA)")
         if abs(vbase[e] - ref_v) > VM_DEV_MV:
             reasons.append(f"Vm deviates ({vbase[e]:.1f} mV)")
         valid.append(not reasons)
+        if not reasons:
+            last_valid_i = ibase[e]
         why.append("; ".join(reasons))
     valid = np.array(valid)
     if (~valid).any():
@@ -304,7 +315,7 @@ def analyze(R, holding_mV: float | None = None) -> StiffResult:
         b_end = min(BASELINE_MS / 1e3, on - 0.5e-3)
         if b_end < BASELINE_MS / 1e3 and e == 0:
             flags.append(f"Baseline window shortened to {b_end*1e3:.2f} ms (stimulus onset intrudes)")
-        bi = t < b_end
+        bi = (t >= BASELINE_START_MS / 1e3) & (t < b_end)
         x = I[e].copy()
         # bridge the artifact with a straight line between median edge values
         i0 = int(np.searchsorted(t, on - BLANK_PRE_MS / 1e3))
@@ -453,15 +464,18 @@ def analyze(R, holding_mV: float | None = None) -> StiffResult:
 
     # ---------- stimulus sanity ---------------------------------------------
     m["ramp_um_per_ms_median"] = float(stim.ramp_um_per_ms.median())
-    m["ramp_speed_cv"] = float(stim.ramp_um_per_ms.std() / stim.ramp_um_per_ms.mean())
+    deep = stim[stim.X_um >= RAMP_CV_MIN_X_UM].ramp_um_per_ms
+    deep = deep if len(deep) >= 2 else stim.ramp_um_per_ms
+    m["ramp_speed_cv"] = float(deep.std() / deep.mean())
+    m["ramp_um_per_ms_deep_median"] = float(deep.median())
     m["onset_ms_median"] = float(stim.t_onset_ms.median())
     m["onset_jitter_ms"] = float(stim.t_onset_ms.max() - stim.t_onset_ms.min())
     if stim.ramp_ms.max() > 2.0:
         flags.append(f"SLOW RAMP (up to {stim.ramp_ms.max():.1f} ms): current during the ramp is hidden by the "
                      "blanked stimulus artifact; peaks may be underestimated / TTP biased")
     if m["ramp_speed_cv"] > 0.15:
-        flags.append(f"Ramp speed NOT constant across episodes ({stim.ramp_um_per_ms.min():.1f}-"
-                     f"{stim.ramp_um_per_ms.max():.1f} um/ms): I-X confounds depth with speed")
+        flags.append(f"Ramp speed NOT constant across episodes >= {RAMP_CV_MIN_X_UM:g} um ({deep.min():.1f}-"
+                     f"{deep.max():.1f} um/ms): I-X confounds depth with speed")
     m["X_first_um"], m["X_last_um"] = float(stim.X_um.iloc[0]), float(stim.X_um.iloc[-1])
     m["X_step_um"] = float(np.median(np.diff(stim.X_um))) if n > 1 else np.nan
 
