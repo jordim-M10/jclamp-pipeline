@@ -65,6 +65,8 @@ if len(sys.argv) > 1:
     fig.savefig(sys.argv[1], dpi=80, bbox_inches="tight")
 pf.update_layout(height=330 * n, title="Cell-death exclusions (raw current)")
 pf.update_xaxes(title_text="Time in episode (ms)")
-_write_html(pf, os.path.join(out, "celldeath_exclusions.html"))
+# Self-contained (plotly.js embedded, ~9 MB): opens on its own, e.g. after download or in a sandboxed viewer
+pf.update_layout(template="plotly_white", hovermode="closest")
+pf.write_html(os.path.join(out, "celldeath_exclusions.html"), include_plotlyjs=True, full_html=True)
 for p, R, res, e in cases:
     print(os.path.relpath(p, os.path.join(REPO, "patch_data")), "ep", e)
