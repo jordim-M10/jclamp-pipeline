@@ -58,10 +58,16 @@ BLANK_PRE_MS = 0.1         # artifact blank before onset
 BLANK_POST_MS = 1.2        # artifact blank after ramp end (ringing seen to ~ +1 ms, JM261117)
 SEARCH_MS = 100.0          # peak search window after blank
 PEAK_AFTER_THR_MS = 20.0   # slope-peak must follow threshold crossing within this
-RAIL_PA = 4990.0           # |I| at/above this = ADC saturation (+/-5 V rail)
+RAIL_PA = 4990.0           # DEFAULT only: the per-file rail comes from the header gain (R.rail_pA; 5 or 10 nA)
 VM_DEV_MV = 3.0            # episode Vm baseline deviation -> cell lost
 IBASE_DEV_PA = 200.0       # episode baseline-current jump -> cell lost
 TAU_FIT_MAX_MS = 150.0     # max decay-fit window after peak
+POSTOFF_WIN_MS = (30.0, 48.0)  # window after probe-off (before the partition-5 test pulse at +50 ms)
+POSTOFF_DEV_PA = 200.0     # current offset this far from the pre-stim baseline AFTER the probe is retracted (and still at episode end)
+                           # = membrane broke during this poke (JM261218 P1_T16-C 3_07_B05 ep 14: -3.4 nA that
+                           # never decayed and persisted after probe-off; the next episode's baseline was -1.9 nA).
+                           # The baseline-jump test only flags the FOLLOWING episodes, so the breakdown episode
+                           # itself used to survive QC and enter the I-X curve as Imax.
 # -------------------------------------------------------------------------------
 
 
@@ -125,6 +131,27 @@ def _exp2(t, A1, tau1, A2, tau2, C):
 def _bic(resid, k):
     n = len(resid)
     return n * math.log(np.sum(resid ** 2) / n) + k * math.log(n)
+
+
+def tau_for_episode(R, res, episode):
+    """Inactivation tau of ANY episode (1-based), same method as the I50 fit in analyze().
+    Used for Analysis 5 (locked-depth tau at -10 / +40 mV). Polarity from the episode's own peak."""
+    ep = res.episodes.set_index("episode").loc[episode]
+    if not np.isfinite(ep.t_peak_ms):
+        return None
+    t, fs = R.t, R.fs
+    e = int(episode) - 1
+    pol = 1.0 if ep.peak_pA > 0 else -1.0
+    ipk = int(np.searchsorted(t, ep.t_peak_ms / 1e3))
+    iend = min(int(np.searchsorted(t, ep.t_peak_ms / 1e3 + TAU_FIT_MAX_MS / 1e3)),
+               int(np.searchsorted(t, ep.t_off_ms / 1e3 - 2e-3)))
+    dec = max(int(fs // 5000), 1)
+    yy = pol * res.filtered_pA[e, ipk:iend:dec]
+    tt = (t[ipk:iend:dec] - t[ipk]) * 1e3
+    fit = fit_decay(tt, yy)
+    return dict(episode=int(episode), X_um=float(ep.X_um), peak_pA=float(ep.peak_pA), tau_ms=fit["tau_ms"],
+                model=fit["choice"], r2=fit["single"].get("r2", np.nan), t0_ms=float(t[ipk] * 1e3), t_ms=tt,
+                fit=fit, pol=pol)
 
 
 def fit_decay(t_ms, y):
@@ -271,6 +298,7 @@ def analyze(R, holding_mV: float | None = None) -> StiffResult:
     b_idx_default = (t >= BASELINE_START_MS / 1e3) & (t < BASELINE_MS / 1e3)
     ibase = I[:, b_idx_default].mean(axis=1)
     vbase = R.vm_mV[:, b_idx_default].mean(axis=1)
+    RAIL_PA = getattr(R, "rail_pA", globals()["RAIL_PA"])
     sat = (np.abs(I) >= RAIL_PA).mean(axis=1)
     med_i, med_v = np.median(ibase[sat < 0.5]) if (sat < 0.5).any() else 0, np.median(vbase)
     # A quiet-episode reference for the jump test: median of the first 3 episodes
@@ -292,6 +320,22 @@ def analyze(R, holding_mV: float | None = None) -> StiffResult:
             reasons.append(f"baseline current jump ({last_valid_i:.0f} -> {ibase[e]:.0f} pA)")
         if abs(vbase[e] - ref_v) > VM_DEV_MV:
             reasons.append(f"Vm deviates ({vbase[e]:.1f} mV)")
+        po = (t >= (stim.t_off_ms[e] + POSTOFF_WIN_MS[0]) / 1e3) & (t <= (stim.t_off_ms[e] + POSTOFF_WIN_MS[1]) / 1e3)
+        tail = t >= t[-1] - 5e-3     # last 5 ms of the episode
+        hold_end = (t >= (stim.t_off_ms[e] - 21) / 1e3) & (t <= (stim.t_off_ms[e] - 1) / 1e3)
+        if po.any():
+            dpo = float(I[e, po].mean() - ibase[e])
+            dend = float(I[e, tail].mean() - ibase[e])
+            dhold = float(I[e, hold_end].mean() - ibase[e])
+            # (a) must PERSIST to the episode end: at +40 mV slow deactivation leaves a decaying post-off tail
+            #     (P1 2_09_B25 ep 9: +213 pA at +30-48 ms, +86 pA at episode end) that is not cell death.
+            # (b) must ALREADY be present at the end of the probe hold (current never decayed while the probe
+            #     was down). If the cell fails only AFTER retraction, the response during the poke is valid
+            #     (operator review, JM261214 P1_T16-C 2_03_B09 ep 3: end-of-hold -170 pA, failure after retraction).
+            same = np.sign(dpo) == np.sign(dend) == np.sign(dhold)
+            if min(abs(dpo), abs(dend), abs(dhold)) > POSTOFF_DEV_PA and same:
+                reasons.append(f"current did not return after probe-off ({dpo:+.0f} pA vs pre-stim baseline): "
+                               "membrane breakdown / cell death during this poke")
         valid.append(not reasons)
         if not reasons:
             last_valid_i = ibase[e]

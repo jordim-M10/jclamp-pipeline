@@ -50,7 +50,7 @@ def analyze(R) -> IVResult:
         I_sd_pA=I[:, w].std(axis=1),
         I_hold_pA=I[:, base].mean(axis=1),
     ))
-    if (np.abs(I[:, w]) >= 4990).any():
+    if (np.abs(I[:, w]) >= getattr(R, "rail_pA", 4990.0)).any():
         flags.append("Current at ADC rail inside steady-state window")
 
     # reversal: zero crossings of I(V), sorted by V

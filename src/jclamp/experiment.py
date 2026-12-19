@@ -18,7 +18,7 @@ import re
 import numpy as np
 import pandas as pd
 
-from . import io, plots, protocols, stiff_probe, voltage_step
+from . import io, mechano_iv, plots, protocols, stiff_probe, voltage_step
 
 # ---- which stiff-probe recording represents each cell in the day's mean I-X ----
 # "first_eligible": earliest recording that passes the eligibility rules below.
@@ -42,6 +42,10 @@ def classify_from_data(R):
         plat = np.array([np.median(protocols.volts_to_um(R.piezo_V[e][R.t > 0.1][:2000])) for e in range(R.n_episodes)])
         if np.ptp(plat) > 0.4 and np.all(np.diff(plat) > 0):
             return "stiff_probe"
+        # B27-B30: probe at ONE fixed depth in every episode while Vm steps (JM261218)
+        lv = np.median(R.vm_mV[:, (R.t > 0.1) & (R.t < 0.5)], axis=1)
+        if np.ptp(plat) < 0.4 and np.median(plat) > 0.5 and np.ptp(lv) > 50:
+            return "mechano_iv"
     lv = np.median(R.vm_mV[:, (R.t > 0.05) & (R.t < 0.1)], axis=1)
     if np.ptp(lv) > 50:
         return "voltage_step"
@@ -62,12 +66,16 @@ def cross_check(R, kind_data, exp, jcl_row, res=None):
     if not exp.get("known"):
         add("protocol_id", "in jClamp_protocols.csv", R.protocol, False, "protocol not in CSV")
         return rows
-    add("file_type", exp["kind"], kind_data, exp["kind"] == kind_data)
+    add("file_type", exp["kind"], kind_data, exp["kind"] == kind_data or
+        (kind_data == "mechano_iv" and exp["kind"] == "stiff_probe"),
+        "fixed-depth probe + voltage steps (mechano-IV)" if kind_data == "mechano_iv" else "")
     n_exp = exp["n_episodes"]
     pf = str((jcl_row or {}).get("parameter_file") or "")
     mv = re.search(r"_(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)um", pf)
     if mv and exp["kind"] == "stiff_probe":
         n_exp = int(round((float(mv.group(2)) - float(mv.group(1))) / 0.5)) + 1
+    if kind_data == "mechano_iv":
+        n_exp = exp["n_episodes"]
     add("n_episodes", n_exp, R.n_episodes, n_exp == R.n_episodes,
         "expected count from jcl variant parameter file" if n_exp != exp["n_episodes"] else "")
     dur = R.t[-1] * 1e3 + 1e3 / R.fs
@@ -119,7 +127,20 @@ def cross_check(R, kind_data, exp, jcl_row, res=None):
             add("V_step_mV", exp["v_step_mV"], round(float(np.median(np.diff(lv))), 2),
                 abs(np.median(np.diff(lv)) - exp["v_step_mV"]) < 1)
         hold = float(np.median(R.vm_mV[:, R.t < 0.015]))
-        add("holding_mV", exp["holding_mV"], round(hold, 1), abs(hold - exp["holding_mV"]) < 3)
+        if exp.get("holding_mV") is not None:
+            add("holding_mV", exp["holding_mV"], round(hold, 1), abs(hold - exp["holding_mV"]) < 3)
+    if kind_data == "mechano_iv":
+        lv = np.median(R.vm_mV[:, (R.t > 0.1) & (R.t < 0.5)], axis=1)
+        add("partition_table", "rows for protocol", "none in protocol_partitions.csv", True,
+            "timing taken from data (step ~45 ms, probe ~79 ms, hold 500 ms)")
+        add("V_first_mV", -120, round(lv[0], 1), abs(lv[0] + 120) < 3)
+        add("V_last_mV", 110, round(lv[-1], 1), abs(lv[-1] - 110) < 3)
+        mx = re.search(r"of ([\d.]+) um", exp.get("description", ""))
+        if mx and res is not None:
+            xo = res.metrics["X_um_fixed"]
+            add("X_fixed_um", float(mx.group(1)), round(xo, 2), abs(xo - float(mx.group(1))) < 0.15)
+        hold = float(np.median(R.vm_mV[:, R.t < 0.009]))
+        add("holding_mV", -70.0, round(hold, 1), abs(hold + 70) < 3)
     return rows
 
 
@@ -132,7 +153,7 @@ def run(folder, repo_root=".", outroot=None, make_figs=True, verbose=True, day_i
     prot, parts = protocols.load_protocol_tables(repo_root)
     jcl = protocols.parse_jcl(folder, day_date)
 
-    ignored = sorted(f for f in os.listdir(folder) if f.lower().endswith((".abf", ".anf")) and not io.parse_name(f))
+    ignored = sorted(f for f in os.listdir(folder) if f.lower().endswith((".abf", ".anf", ",abf")) and not io.parse_name(f))
     paths = io.list_recordings(folder)
     summary, episodes, ivpts, checks, results = [], [], [], [], {}
 
@@ -155,6 +176,8 @@ def run(folder, repo_root=".", outroot=None, make_figs=True, verbose=True, day_i
         pre_flags = []
         if p.lower().endswith(".anf"):
             pre_flags.append("File extension is '.anf' (typo for .abf); content is a valid ABF and was analysed")
+        if p.lower().endswith(",abf"):
+            pre_flags.append("File name has ',abf' (comma typo for .abf); content is a valid ABF and was analysed")
         if R.protocol.startswith("B") and R.piezo_V is None:
             pre_flags.append("B (stiff-probe) file saved with only 2 channels: NO 2H piezo monitor, so stimulus timing "
                              "and the ramp-artifact blank (Issue #7) cannot be determined -> NOT analysed; "
@@ -183,9 +206,16 @@ def run(folder, repo_root=".", outroot=None, make_figs=True, verbose=True, day_i
             if make_figs:
                 svg, html, fig = plots.iv_figures(R, res, figdir, tl)
                 plots.plt.close(fig); row.update(svg=os.path.relpath(svg, outroot), html=os.path.relpath(html, outroot))
-        if kind not in ("stiff_probe", "voltage_step"):
+        elif kind == "mechano_iv":
+            res = mechano_iv.analyze(R)
+            row.update({(f"mIV_{k}" if k != "holding_mV_measured" else k): v for k, v in res.metrics.items()})
+            row["flags"] = " | ".join(pre_flags + res.flags)
+            if make_figs:
+                svg, html, fig = mechano_iv.figures(R, res, figdir, meta)
+                plots.plt.close(fig); row.update(svg=os.path.relpath(svg, outroot), html=os.path.relpath(html, outroot))
+        if kind not in ("stiff_probe", "voltage_step", "mechano_iv"):
             row["flags"] = " | ".join(pre_flags) or "file type could not be determined from data"
-        ch = cross_check(R, kind, exp, jrow, res if kind == "stiff_probe" else None)
+        ch = cross_check(R, kind, exp, jrow, res if kind in ("stiff_probe", "mechano_iv") else None)
         checks += ch
         mism = [c for c in ch if c["status"] == "MISMATCH"]
         row["protocol_mismatches"] = "; ".join(f"{c['field']}: CSV {c['expected_csv']} vs data {c['observed_data']}" for c in mism)

@@ -39,7 +39,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, stats
 
-from . import experiment, plots, stiff_probe as sp
+from . import experiment, mechano_iv, plots, stiff_probe as sp
 from .plots import CAT, INK, INK2, GRID, CRIT, plt, go, make_subplots, _write_html
 
 ILEAK_MAX_NA = 0.05          # recording_sequence.md: only use cells with Ileak < 0.05 nA
@@ -50,6 +50,9 @@ BLOCK_70 = [f"B{i:02d}" for i in range(6, 13)]
 BLOCK_M10 = [f"B{i:02d}" for i in range(13, 20)]
 BLOCK_P40 = [f"B{i:02d}" for i in range(20, 27)]
 START_UM = {p: 1.0 + 0.5 * k for blk in (BLOCK_70, BLOCK_M10, BLOCK_P40) for k, p in enumerate(blk)}
+BLOCK_MIV = [f"B{i:02d}" for i in range(27, 31)]      # fixed depth + voltage steps (mechano-IV)
+LOCK_TOL_UM = 0.15          # Analysis 5: episode depth must match the locked I50 depth within this
+COMMON_X_UM = 7.0           # repeatability: amplitude compared at this depth (in 1-7, 3-8, 4-8 um ranges)
 
 
 # ============================================================================
@@ -66,7 +69,7 @@ def condition_from_folder(folder):
         return "P1", ""
     if cond in ("P1_T16-C",):
         return "P1_T16-C", ""
-    if re.fullmatch(r"P1_T(M)?16F?-C", cond):
+    if re.fullmatch(r"P1[_-]T(M)?16F?-C", cond):
         return "P1_T16-C", (f"folder condition string {cond!r} differs from the doc's 'P1_T16-C'; "
                             "treated as P1 + PIEZO1-IRES2-EGFP + TMEM16F-M522K-mScarlet")
     return cond, f"unrecognised condition string {cond!r}"
@@ -340,15 +343,92 @@ def assemble_cells(run, condition, cs, cs_notes):
                 flags.append(f"Imax ep {int(last_resp.episode)} is the LAST episode before seal loss -> its amplitude may "
                              "include seal breakdown; inspect")
         # ---- Analysis 5 -----------------------------------------------------
+        # Depth is LOCKED to the -70 mV I50 depth; the same-depth episode of the -10 / +40 mV file is fitted.
         row["tau_m70_ms"] = row["tau_decay_ms"]
-        row["tau_m10_ms"] = np.nan
-        row["tau_p40_ms"] = np.nan
-        row["A5_included"] = False
-        row["A5_reason"] = ("no B13-B19 (-10 mV) or B20-B26 (+40 mV) recording" if not (bm10 or bp40)
-                            else "voltage blocks present but locked-depth analysis not yet implemented")
+        a5_traces, a5_msgs = {}, []
+        for lab, blk in (("m10", bm10), ("p40", bp40)):
+            row[f"tau_{lab}_ms"] = np.nan
+            row[f"A5_{lab}_source"] = None
+            if not blk:
+                continue
+            if not (src is not None and np.isfinite(row.get("I50_X_um", np.nan))):
+                a5_msgs.append(f"{lab}: no -70 mV I50 depth to lock to")
+                continue
+            xl = row["I50_X_um"]
+            got = False
+            for n in blk:
+                d = results[n]
+                if d["kind"] != "stiff_probe":
+                    a5_msgs.append(f"{n}: not analysable")
+                    continue
+                ep = d["res"].episodes
+                k = (ep.X_um - xl).abs()
+                if not len(k) or k.min() > LOCK_TOL_UM:
+                    a5_msgs.append(f"{n}: no episode at locked depth {xl:.2f} um (range {ep.X_um.min():.1f}-{ep.X_um.max():.1f})")
+                    continue
+                er = ep.loc[k.idxmin()]
+                if not er.valid:
+                    a5_msgs.append(f"{n}: locked-depth ep {int(er.episode)} ({er.X_um:.2f} um) excluded ({er.get('excluded_reason', 'QC')})")
+                    continue
+                if not er.responding:
+                    a5_msgs.append(f"{n}: no current detected at locked depth ep {int(er.episode)}")
+                    continue
+                tf = sp.tau_for_episode(d["rec"], d["res"], int(er.episode))
+                if tf is None or not np.isfinite(tf["tau_ms"]):
+                    a5_msgs.append(f"{n}: tau fit failed at locked depth")
+                    continue
+                row[f"tau_{lab}_ms"] = tf["tau_ms"]
+                row[f"A5_{lab}_source"] = f"{n} ep {tf['episode']} ({tf['X_um']:.2f} um, peak {tf['peak_pA']:.0f} pA, {tf['model']})"
+                win = float(tf["t_ms"][-1]) if len(tf["t_ms"]) else np.nan
+                if tf["tau_ms"] > win:
+                    a5_msgs.append(f"{lab}: tau {tf['tau_ms']:.0f} ms exceeds the {win:.0f} ms fit window -> decay barely "
+                                   "started; value is an extrapolation (read as 'tau >> window', i.e. ~non-inactivating)")
+                a5_traces[lab] = dict(rec=d["rec"], res=d["res"], tf=tf)
+                got = True
+                break
+            if not got:
+                pass
+        have = [lab for lab in ("m10", "p40") if np.isfinite(row[f"tau_{lab}_ms"])]
+        row["A5_included"] = bool(have and np.isfinite(row["tau_m70_ms"]))
+        if not (bm10 or bp40):
+            row["A5_reason"] = "no B13-B19 (-10 mV) or B20-B26 (+40 mV) recording"
+        elif row["A5_included"]:
+            row["A5_reason"] = "locked-depth tau at -70 and " + " & ".join({"m10": "-10", "p40": "+40"}[x] + " mV" for x in have)
+            if a5_msgs:
+                row["A5_reason"] += " | " + "; ".join(a5_msgs)
+        else:
+            row["A5_reason"] = "; ".join(a5_msgs) or "no valid locked-depth trace"
+        # ---- Rs voltage error at the largest current (Rs_comp = 0 %) ----------------
+        row["Vrs_err_at_Imax_mV"] = (abs(row["Imax_pA"]) * row["Rs_MOhm"] / 1000.0
+                                     if np.isfinite(row.get("Imax_pA", np.nan)) and np.isfinite(row["Rs_MOhm"]) else np.nan)
+        if np.isfinite(row["Vrs_err_at_Imax_mV"]) and row["Vrs_err_at_Imax_mV"] > 10:
+            flags.append(f"uncompensated Rs {row['Rs_MOhm']:.0f} MOhm x Imax {abs(row['Imax_pA'])/1000:.1f} nA = "
+                         f"{row['Vrs_err_at_Imax_mV']:.0f} mV voltage error at the peak (cell far from -70 mV)")
+        # ---- mechano-IV (B27-B30) --------------------------------------------------
+        miv = [n for n in names if results[n]["kind"] == "mechano_iv"]
+        row["mechIV_recordings"] = ", ".join(miv)
+        if miv:
+            d = results[miv[0]]
+            mm, tb = d["res"].metrics, d["res"].table
+            row["mechIV_source"] = miv[0]
+            row["mechIV_X_um"] = mm["X_um_fixed"]
+            row["mechIV_Erev_iso_mV"] = mm["Erev_iso_mV"]
+            row["mechIV_Erev_peak_mV"] = mm["Erev_peak_mV"]
+            row["mechIV_rect_p80_m80"] = mm["rect_ratio_iso_p80_over_m80"]
+            row["mechIV_iso_m80_pA"] = mm["iso_at_m80_pA"]
+            # Rs-corrected Erev: V_true = V_cmd - I_total * Rs (I_total = pre-probe baseline + MA current)
+            if np.isfinite(row["Rs_MOhm"]):
+                vc = tb.V_mV - (tb.baseline_pA + tb.iso_pA) * row["Rs_MOhm"] / 1000.0
+                er = mechano_iv._erev(vc.values, tb.iso_pA.values)
+                row["mechIV_Erev_iso_Rscorr_mV"] = min(er, key=abs) if er else np.nan
+            else:
+                row["mechIV_Erev_iso_Rscorr_mV"] = np.nan
+            if len(miv) > 1:
+                flags.append(f"{len(miv)} mechano-IV files; first used")
+        row["A5_flags"] = "; ".join(a5_msgs)
         row["flags"] = " | ".join(flags)
         rows.append(row)
-        detail[cell] = dict(src=src, dens=dens, thr=thr_trace, row=row)
+        detail[cell] = dict(src=src, dens=dens, thr=thr_trace, row=row, a5=a5_traces)
     return rows, detail, b05_rows, xval_rows
 
 
@@ -682,13 +762,202 @@ def a01_overlays(day_runs, repo_root, figdir):
 # ============================================================================
 # driver
 # ============================================================================
+def a5_figure(C, D, figdir, stem):
+    """Analysis 5: left = tau per condition x voltage (bars = mean, dots = cells, lines join a cell's voltages);
+    right = locked-depth traces per A5 cell, each normalised to its own peak (same depth at every voltage)."""
+    volts = [("tau_m70_ms", -70), ("tau_m10_ms", -10), ("tau_p40_ms", 40)]
+    fig, (ax, axT) = plt.subplots(1, 2, figsize=(11.5, 4.3), gridspec_kw=dict(width_ratios=[1, 1.2]))
+    pf = make_subplots(rows=1, cols=2, subplot_titles=("τ vs holding voltage", "Locked-depth traces (normalised)"))
+    A = C[C.A5_included.fillna(False).astype(bool)]
+    for i, cond in enumerate(COND_ORDER):
+        c = COND_COLORS[cond]
+        for j, (col, v) in enumerate(volts):
+            x = i * 4 + j
+            vals = A[A.condition == cond][col].dropna().values
+            if len(vals):
+                ax.bar(x, vals.mean(), width=0.7, color=c, alpha=0.2 + 0.25 * j, edgecolor=c)
+                if len(vals) > 1:
+                    ax.errorbar(x, vals.mean(), yerr=vals.std(ddof=1) / np.sqrt(len(vals)), color=INK, capsize=4)
+            ax.text(x, 0, f"n={len(vals)}", ha="center", va="bottom", fontsize=6.5)
+        for _, r in A[A.condition == cond].iterrows():
+            xs = [i * 4 + j for j, (col, v) in enumerate(volts) if np.isfinite(r[col])]
+            ys = [r[col] for col, v in volts if np.isfinite(r[col])]
+            ax.plot(xs, ys, "-o", color=c, ms=5, lw=0.8, mfc=c if r.Ileak_pass else "white")
+            ax.annotate(f"c{r.cell}", (xs[-1], ys[-1]), xytext=(4, 0), textcoords="offset points", fontsize=6.5)
+            pf.add_trace(go.Scatter(x=[f"{cond} {v:+d}" for col, v in volts if np.isfinite(r[col])], y=ys,
+                                    mode="lines+markers", name=f"{cond} c{r.cell}", line=dict(color=c)), 1, 1)
+    ax.set_xticks([i * 4 + j for i in range(len(COND_ORDER)) for j in range(3)],
+                  [f"{v:+d}\n{cond if j == 1 else ''}" for cond in COND_ORDER for j, (col, v) in enumerate(volts)], fontsize=7)
+    ax.set_ylabel("Inactivation τ (ms)")
+    tv = A[[c for c, _ in volts]].values.astype(float)
+    if np.isfinite(tv).sum() and np.nanmax(tv) / max(np.nanmin(tv), 1e-3) > 20:
+        ax.set_yscale("log"); ax.set_ylabel("Inactivation τ (ms, log scale)")
+    ax.set_title("Analysis 5: τ at the locked -70 mV I50 depth")
+    ls = {"m70": "-", "m10": ":", "p40": "--"}
+    for k, (key, d) in enumerate(D.items()):
+        r = d["row"]
+        if not r.get("A5_included"):
+            continue
+        c = COND_COLORS.get(r["condition"], INK2)
+        tr = {}
+        if d["src"] is not None and np.isfinite(r.get("I50_episode", np.nan)):
+            tr["m70"] = dict(rec=d["src"]["rec"], res=d["src"]["res"],
+                             tf=sp.tau_for_episode(d["src"]["rec"], d["src"]["res"], int(r["I50_episode"])))
+        tr.update(d.get("a5", {}))
+        for lab, x in tr.items():
+            rec, res, tf = x["rec"], x["res"], x["tf"]
+            e = tf["episode"] - 1
+            on = res.episodes.set_index("episode").loc[tf["episode"]].t_onset_ms
+            tt = rec.t * 1e3 - on
+            vis = (tt > 2.5) & (tt < 150)
+            y = res.filtered_pA[e][vis] / abs(tf["peak_pA"])
+            name = f"{r['condition']} c{r['cell']} {dict(m70='-70', m10='-10', p40='+40')[lab]} mV ({rec.name}, τ {tf['tau_ms']:.1f} ms)"
+            axT.plot(tt[vis], y, ls[lab], color=c, lw=0.9, label=name)
+            pf.add_trace(go.Scattergl(x=tt[vis], y=y, name=name, line=dict(color=c, width=1,
+                         dash={"m70": "solid", "m10": "dot", "p40": "dash"}[lab])), 1, 2)
+    axT.axhline(0, color=INK2, lw=0.5)
+    axT.set_xlabel("Time from stimulus onset (ms)"); axT.set_ylabel("I / |peak|")
+    axT.legend(fontsize=6.5)
+    axT.set_title("Same depth at each voltage; solid -70, dotted -10, dashed +40 mV")
+    fig.tight_layout()
+    pf.update_layout(height=480, title="Analysis 5: tau vs holding voltage")
+    return _save(fig, pf, figdir, stem)
+
+
+def repeatability(run, condition, cs):
+    """One row per -70 mV stiff-probe recording (B01-B12), in acquisition order, so repeated
+    recordings on the SAME cell show within-cell (re-test) variability vs between-cell variability.
+    Amplitude is compared at a COMMON depth (COMMON_X_UM) because protocol ranges differ (1-7 vs 3-8 um)."""
+    rows = []
+    for name, d in run["results"].items():
+        if d["kind"] != "stiff_probe" or not (d["rec"].protocol in BLOCK_70 or d["rec"].protocol <= "B05"):
+            continue
+        m, ep = d["res"].metrics, d["res"].episodes
+        k = (ep.X_um - COMMON_X_UM).abs()
+        e7 = ep.loc[k.idxmin()] if len(k) and k.min() < 0.15 else None
+        lo = float(ep[ep.valid].X_um.min()) if ep.valid.any() else np.nan
+        hi = float(ep[ep.valid].X_um.max()) if ep.valid.any() else np.nan
+        thr = m.get("X_thresh_um", np.nan)
+        Cm = float(cs.loc[d["rec"].cell, "Cm_pF"]) if (cs is not None and d["rec"].cell in cs.index) else np.nan
+        rows.append(dict(condition=condition, cell=d["rec"].cell, recording=name, protocol=d["rec"].protocol,
+                         time=d["rec"].start_time, min_since_first=d["row"]["min_since_cell_first_file"],
+                         X_range=f"{lo:.1f}-{hi:.1f}", n_valid=m["n_valid"], n_episodes=m["n_episodes"],
+                         Xthresh_um=thr,
+                         Xthresh_status=("detected" + (" (upper bound: first ep)" if np.isfinite(thr) and abs(thr - lo) < 0.1 else ""))
+                         if np.isfinite(thr) else f"none up to {hi:.1f} um",
+                         I_at_7um_pA=(float(e7.peak_pA) if (e7 is not None and e7.valid and e7.responding) else
+                                      (0.0 if (e7 is not None and e7.valid) else np.nan)),
+                         J_at_7um_pA_per_pF=np.nan, Imax_pA=m.get("Imax_pA", np.nan),
+                         ttp_I50_ms=m.get("I50_ttp_from_onset_ms", np.nan), tau_I50_ms=m.get("tau_decay_ms", np.nan),
+                         I50_X_um=m.get("I50_X_um", np.nan),
+                         baseline_I_pA=float(ep.baseline_pA.iloc[0]) if "baseline_pA" in ep else np.nan))
+        rows[-1]["J_at_7um_pA_per_pF"] = rows[-1]["I_at_7um_pA"] / Cm if np.isfinite(Cm) else np.nan
+    df = pd.DataFrame(rows)
+    if len(df):
+        df = df.sort_values(["cell", "time"])
+        df["order_in_cell"] = df.groupby("cell").cumcount() + 1
+        df["time"] = df.time.dt.strftime("%H:%M:%S")
+    return df
+
+
+def repeatability_stats(REP):
+    """Within-cell SD (cells with >= 2 recordings) vs between-cell SD (one value per cell = first recording)."""
+    out = []
+    for metric in ("Xthresh_um", "I_at_7um_pA", "ttp_I50_ms", "tau_I50_ms"):
+        for cond in COND_ORDER + ["all"]:
+            d = REP if cond == "all" else REP[REP.condition == cond]
+            d = d.dropna(subset=[metric])
+            if not len(d):
+                continue
+            g = d.groupby(["condition", "cell"])[metric]
+            multi = g.filter(lambda x: len(x) >= 2)
+            wsd = (d[d.index.isin(multi.index)].groupby(["condition", "cell"])[metric].std(ddof=1))
+            firsts = g.first()
+            out.append(dict(metric=metric, condition=cond, n_cells=int(g.ngroups), n_recordings=len(d),
+                            n_cells_repeated=len(wsd),
+                            within_cell_SD_mean=float(wsd.mean()) if len(wsd) else np.nan,
+                            within_cell_range_max=float((g.max() - g.min()).max()),
+                            between_cell_SD_first_rec=float(firsts.std(ddof=1)) if len(firsts) > 1 else np.nan,
+                            mean_first_rec=float(firsts.mean())))
+    return pd.DataFrame(out)
+
+
+def repeatability_figure(REP, figdir, stem, day):
+    panels = [("Xthresh_um", "X-threshold (µm)"), ("I_at_7um_pA", f"Peak current at {COMMON_X_UM:g} µm (pA)"),
+              ("ttp_I50_ms", "I50 time-to-peak (ms)"), ("tau_I50_ms", "I50 τ decay (ms)")]
+    fig, axs = plt.subplots(1, 4, figsize=(15, 3.9))
+    pf = make_subplots(rows=1, cols=4, subplot_titles=[p[1] for p in panels])
+    mk = {"B05": "o", "B01": "o"}
+    for j, (col, lab) in enumerate(panels):
+        ax = axs[j]
+        for (cond, cell), g in REP.groupby(["condition", "cell"]):
+            c = COND_COLORS.get(cond, INK2)
+            ls = "-" if cond == "P1" else "--"
+            ax.plot(g.min_since_first, g[col], ls, color=c, lw=0.9, alpha=0.8)
+            for _, r in g.iterrows():
+                ax.plot(r.min_since_first, r[col], mk.get(r.protocol, "s"), color=c, ms=5,
+                        mfc=c if r.protocol <= "B05" else "white")
+            if len(g.dropna(subset=[col])):
+                last = g.dropna(subset=[col]).iloc[-1]
+                ax.annotate(f"{'P1' if cond == 'P1' else 'T16'}-{cell}", (last.min_since_first, last[col]),
+                            xytext=(3, 0), textcoords="offset points", fontsize=6.5, color=c)
+            pf.add_trace(go.Scatter(x=g.min_since_first, y=g[col], mode="lines+markers", name=f"{cond} cell {cell}",
+                                    line=dict(color=c, dash="solid" if cond == "P1" else "dash"),
+                                    text=g.recording, legendgroup=f"{cond}{cell}", showlegend=(j == 0),
+                                    hovertemplate="%{text}: %{y:.2f}<extra></extra>"), 1, j + 1)
+        ax.set_xlabel("Minutes since cell's first file")
+        ax.set_ylabel(lab)
+        if col == "I_at_7um_pA":
+            ax.axhline(0, color=INK2, lw=0.5)
+    axs[0].text(0.02, 0.98, "filled circle = B05, open square = B06-B12\nsolid = P1, dashed = P1_T16-C",
+                transform=axs[0].transAxes, fontsize=6.5, va="top", color=INK2)
+    fig.suptitle(f"{day}: within-cell repeatability of -70 mV stiff-probe recordings (each line = one cell, in "
+                 "acquisition order). Thresholds outside a protocol's range are not plotted.", fontsize=9)
+    fig.tight_layout()
+    pf.update_xaxes(title_text="min since first file")
+    pf.update_layout(height=450, title=f"{day}: within-cell repeatability")
+    return _save(fig, pf, figdir, stem)
+
+
+def mechano_iv_overlay(runs, C, figdir, stem, day):
+    """All mechano-IV curves of the day on one plot (isochronal IV), normalised to |I(-80)| and raw."""
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(11.5, 4.3))
+    pf = make_subplots(rows=1, cols=2, subplot_titles=("Isochronal MA current (pA)", "Normalised to |I(-80 mV)|"))
+    for cond, run in runs.items():
+        for name, d in run["results"].items():
+            if d["kind"] != "mechano_iv":
+                continue
+            tb = d["res"].table.sort_values("V_mV")
+            m = d["res"].metrics
+            c = COND_COLORS.get(cond, INK2)
+            ls = "-" if cond == "P1" else "--"
+            lab = f"{cond} {name} ({m['X_um_fixed']:.0f} µm) Erev {m['Erev_iso_mV']:.1f}"
+            norm = abs(m["iso_at_m80_pA"]) if np.isfinite(m["iso_at_m80_pA"]) and m["iso_at_m80_pA"] else np.nan
+            a1.plot(tb.V_mV, tb.iso_pA, ls, marker="o", ms=3, lw=1, color=c, label=lab, mfc="white")
+            a2.plot(tb.V_mV, tb.iso_pA / norm, ls, marker="o", ms=3, lw=1, color=c, mfc="white")
+            pf.add_trace(go.Scatter(x=tb.V_mV, y=tb.iso_pA, mode="lines+markers", name=lab, legendgroup=name,
+                                    line=dict(color=c, dash="solid" if cond == "P1" else "dash")), 1, 1)
+            pf.add_trace(go.Scatter(x=tb.V_mV, y=tb.iso_pA / norm, mode="lines+markers", name=lab, legendgroup=name,
+                                    showlegend=False, line=dict(color=c, dash="solid" if cond == "P1" else "dash")), 1, 2)
+    for a in (a1, a2):
+        a.axhline(0, color=INK2, lw=0.6); a.axvline(0, color=INK2, lw=0.6)
+        a.set_xlabel("Vm (mV, measured, LJP-uncorrected)")
+    a1.set_ylabel("MA current at isochronal time (pA)"); a2.set_ylabel("I / |I(-80 mV)|")
+    a1.legend(fontsize=6.5, loc="upper left")
+    fig.suptitle(f"{day}: mechano-IV (B27-B30). Rail-hit episodes omitted. Episodes run -120 → +110 mV in order "
+                 "(rundown confounded with voltage).", fontsize=9)
+    fig.tight_layout()
+    pf.update_layout(height=480, title=f"{day}: mechano-IV overlay")
+    return _save(fig, pf, figdir, stem)
+
+
 def run_day(folders, repo_root=".", verbose=True):
     folders = [os.path.normpath(f) for f in folders]
     day = re.match(r"^([A-Za-z]+\d{6})", os.path.basename(folders[0])).group(1)
     outroot = os.path.join(repo_root, "data", day)
     figdir = os.path.join(outroot, "figures")
     os.makedirs(figdir, exist_ok=True)
-    day_notes, runs, cell_rows, D, b05_all, xval_all, cond_of = [], {}, [], {}, [], [], {}
+    day_notes, runs, cell_rows, D, b05_all, xval_all, cond_of, rep_all = [], {}, [], {}, [], [], {}, []
     for f in folders:
         cond, note = condition_from_folder(f)
         if note:
@@ -700,6 +969,7 @@ def run_day(folders, repo_root=".", verbose=True):
         runs[cond] = r
         cond_of[cond] = os.path.basename(f)
         rows, det, b05r, xv = assemble_cells(r, cond, cs, cs_notes)
+        rep_all.append(repeatability(r, cond, cs))
         cell_rows += rows
         b05_all += b05r
         xval_all += xv
@@ -723,7 +993,8 @@ def run_day(folders, repo_root=".", verbose=True):
             pooled[cond] = fit
 
     figs = {}
-    figs["A0_A1_correlations"], _, corr_df = correlation_figure(C, figdir, f"{day}_A0_correlations")
+    _svg, _html, corr_df = correlation_figure(C, figdir, f"{day}_A0_correlations")
+    figs["A0_A1_correlations"] = (_svg, _html)
     figs["A1_bar"] = bar_figure(C[C.A1_included], "Xthresh_um", "X-threshold (µm)",
                                 "Analysis 1 — X-threshold (first B05)", figdir, f"{day}_A1_Xthresh_bar",
                                 note="censored cells (no current in range) not shown")
@@ -743,6 +1014,16 @@ def run_day(folders, repo_root=".", verbose=True):
                                 "τ decay (ms)", "Analysis 4 — I50 inactivation τ", figdir, f"{day}_A4_tau_bar",
                                 note="single-exp default; double only if BIC-justified")
     a01_df, a01_figs = a01_overlays(runs, repo_root, figdir)
+    REP = pd.concat([r for r in rep_all if len(r)], ignore_index=True) if any(len(r) for r in rep_all) else pd.DataFrame()
+    REPS = repeatability_stats(REP) if len(REP) else pd.DataFrame()
+    if len(REP):
+        figs["repeatability"] = repeatability_figure(REP, figdir, f"{day}_repeatability", day)
+        REP.to_csv(os.path.join(outroot, f"{day}_repeatability_recordings.csv"), index=False)
+        REPS.to_csv(os.path.join(outroot, f"{day}_repeatability_stats.csv"), index=False)
+    if any(d["kind"] == "mechano_iv" for r in runs.values() for d in r["results"].values()):
+        figs["mechIV"] = mechano_iv_overlay(runs, C, figdir, f"{day}_mechanoIV_overlay", day)
+    if C.A5_included.any():
+        figs["A5_bar"] = a5_figure(C, D, figdir, f"{day}_A5_tau_vs_voltage")
 
     # ---- tables -------------------------------------------------------------
     first = ["condition", "folder", "cell", "Cm_pF", "Rs_MOhm", "Ileak_nA", "Ileak_pass", "prefix_postfix",
@@ -783,4 +1064,4 @@ def run_day(folders, repo_root=".", verbose=True):
     AGG.to_csv(os.path.join(outroot, f"{day}_condition_means.csv"), index=False)
     return dict(day=day, outroot=outroot, figdir=figdir, runs=runs, cells=C, b05=B05, xval=XV, corr=corr_df,
                 a01=a01_df, a01_figs=a01_figs, pooled=pooled_df, agg=AGG, figs=figs, notes=day_notes,
-                cond_folder=cond_of)
+                cond_folder=cond_of, rep=REP, rep_stats=REPS)

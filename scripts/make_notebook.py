@@ -74,8 +74,8 @@ display(s[s.kind_data=="voltage_step"][["recording","min_since_cell_first_file",
         "IV_G_at_Erev_nS","IV_holding_current_pA","IV_ss_window_ms","flags"]].round(2).reset_index(drop=True))
 display(Markdown("**Flags per recording**"))
 for _, r in s.iterrows():
-    if isinstance(r.flags, str) and r.flags:
-        print(f"{r.recording}: " + r.flags.replace(' | ', '\\n    '))"""),
+    if isinstance(r["flags"], str) and r["flags"]:
+        print(f"{r['recording']}: " + r["flags"].replace(' | ', '\\n    '))"""),
     md("## 4. Per-cell figures"),
     code("""for cell, grp in s.groupby("cell"):
     display(Markdown(f"### Cell {cell}"))

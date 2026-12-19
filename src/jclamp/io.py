@@ -31,7 +31,7 @@ import numpy as np
 VM_FIX_DATE = dt.date(2026, 11, 19)
 
 # Filenames we analyse: cell_recording_protocol.abf, e.g. "2_01_A01.abf"
-FNAME_RE = re.compile(r"^(?P<cell>\d+)_(?P<rec>\d{2})_(?P<protocol>[A-Z]\d{2})\.a[bn]f$")
+FNAME_RE = re.compile(r"^(?P<cell>\d+)_(?P<rec>\d{2})_(?P<protocol>[A-Z]\d{2})[.,]a[bn]f$")
 
 
 @dataclass
@@ -48,6 +48,7 @@ class Recording:
     start_time: dt.datetime
     vm_corrected: bool           # whether the x100 KNOWN-ISSUE-#1 fix was applied
     notes: list[str] = field(default_factory=list)
+    rail_pA: float = 4990.0      # |I| at/above this = ADC saturation; set from the header gain in load()
 
     @property
     def n_episodes(self) -> int:
@@ -111,9 +112,15 @@ def load(path: str) -> Recording:
     if not vm_corrected:
         notes.append("Post-fix file: Vm assumed already in mV - VERIFY on first post-fix data")
     piezo = eps[:, :, 2] if data.shape[1] >= 3 else None
+    # ADC saturation level of the current channel. The rail is +/-10 V at the ADC; the header's
+    # fSignalGain for Ch0 is the amplifier output gain (mV/pA). JM261117 files: gain 2 -> rail 5 nA.
+    # JM261214 (some files) and JM261218 (all files): gain 1 -> rail 10 nA (max |I| seen = 9999.7 pA).
+    # A fixed 5 nA rail wrongly discarded genuine 5-10 nA episodes in gain-1 files.
+    gain = float(h["fSignalGain"][0]) or 1.0
+    rail_pA = 10000.0 / gain - 10.0
 
     return Recording(
         path=path, cell=cell, rec=rec, protocol=protocol, fs=fs,
         t=np.arange(n_samp) / fs, current_pA=current_pA, vm_mV=vm_mV,
-        piezo_V=piezo, start_time=start, vm_corrected=vm_corrected, notes=notes,
+        piezo_V=piezo, start_time=start, vm_corrected=vm_corrected, notes=notes, rail_pA=rail_pA,
     )

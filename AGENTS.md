@@ -258,3 +258,26 @@ The 2-digit number indexes the protocol table (docs/jClamp_protocols.csv).
 - State assumptions/caveats honestly; don't over-claim.
 - Save corrected data (.npz) + figures (SVG/interactive HTML) to data/.
 - When a fit/classifier choice is provisional, say so and explain reasoning.
+
+### #8 — ADC rail depends on the current-channel gain (found JM261218)
+- Header `fSignalGain` (Ch0) = 2 → rail ±5 nA (JM261117); = 1 → rail ±10 nA (some JM261214 files, all JM261218).
+- HANDLING: `io.load` sets `R.rail_pA = 10000 / gain − 10`; saturation checks use it. A fixed 5 nA rail
+  wrongly discarded genuine 5–10 nA episodes. (JM261214 re-checked: no result changes.)
+
+### #9 — B27–B30 = mechano-IV (fixed probe depth + voltage steps; first used JM261218)
+- No partition rows in protocol_partitions.csv. From data: −70 mV hold → step (−120…+110 mV, 10 mV/ep) at
+  ~45 ms → probe ramp ~79 ms (8 µm/ms) → 500 ms hold → −10 mV test pulse after probe-off.
+- Routed as `mechano_iv` (src/jclamp/mechano_iv.py): per-episode pre-probe baseline at the step voltage,
+  peak + isochronal MA current, Erev from the isochronal IV (plus Rs-corrected Erev in the day summary).
+- Episodes run monotonically in voltage → rundown confounded with voltage. Verify the fixed depth from the
+  2H monitor: JM261218 P1_T16-C `2_05_B29` was actually run with the B28 (5 µm) parameter file.
+
+### #10 — Cell-death episode itself must be excluded (found JM261218 P1_T16-C 3_07_B05 ep 14)
+- The poke that breaks the membrane shows a large current that does not decay, persists after probe-off,
+  and is followed by a baseline jump. The baseline-jump test only caught the FOLLOWING episodes, so the
+  breakdown episode entered the I-X curve as Imax.
+- HANDLING (stiff_probe QC): exclude an episode when the current in the last 20 ms of the probe hold,
+  30–48 ms after probe-off, AND in the episode's last 5 ms all differ from the pre-stim baseline by > 200 pA
+  (same sign). End-of-episode requirement: keeps decaying slow-deactivation tails at +40 mV. End-of-hold
+  requirement (operator decision): if the current decayed during the poke and the cell fails only AFTER
+  retraction (JM261214 P1_T16-C 2_03_B09 ep 3), the episode is kept.
